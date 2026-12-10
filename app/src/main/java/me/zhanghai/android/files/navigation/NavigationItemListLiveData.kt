@@ -8,6 +8,7 @@ package me.zhanghai.android.files.navigation
 import androidx.lifecycle.MediatorLiveData
 import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.storage.StorageVolumeListLiveData
+import me.zhanghai.android.files.storage.SystemDocumentRootsLiveData
 
 object NavigationItemListLiveData : MediatorLiveData<List<NavigationItem?>>() {
     init {
@@ -15,6 +16,7 @@ object NavigationItemListLiveData : MediatorLiveData<List<NavigationItem?>>() {
         loadValue()
         addSource(Settings.STORAGES) { loadValue() }
         addSource(StorageVolumeListLiveData) { loadValue() }
+        addSource(SystemDocumentRootsLiveData) { loadValue() }
         addSource(StandardDirectoriesLiveData) { loadValue() }
         addSource(Settings.BOOKMARK_DIRECTORIES) { loadValue() }
     }

@@ -13,6 +13,10 @@ import java8.nio.file.Path
 import me.zhanghai.android.files.compat.getDrawableCompat
 
 abstract class NavigationItem {
+    open val navigationPath: Path? = null
+
+    open val isLocal: Boolean = false
+
     abstract val id: Long
 
     fun getIcon(context: Context): Drawable = context.getDrawableCompat(iconRes!!)

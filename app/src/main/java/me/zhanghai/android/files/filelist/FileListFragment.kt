@@ -6,7 +6,6 @@
 package me.zhanghai.android.files.filelist
 
 import android.app.Activity
-import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -108,14 +107,12 @@ import me.zhanghai.android.files.util.asFileName
 import me.zhanghai.android.files.util.asFileNameOrNull
 import me.zhanghai.android.files.util.checkSelfPermission
 import me.zhanghai.android.files.util.copyText
-import me.zhanghai.android.files.util.create
 import me.zhanghai.android.files.util.createInstallPackageIntent
 import me.zhanghai.android.files.util.createIntent
 import me.zhanghai.android.files.util.createManageAppAllFilesAccessPermissionIntent
 import me.zhanghai.android.files.util.createSendStreamIntent
 import me.zhanghai.android.files.util.createViewIntent
 import me.zhanghai.android.files.util.extraPath
-import me.zhanghai.android.files.util.extraPathList
 import me.zhanghai.android.files.util.fadeToVisibilityUnsafe
 import me.zhanghai.android.files.util.getDimensionDp
 import me.zhanghai.android.files.util.getQuantityString
@@ -133,6 +130,7 @@ import me.zhanghai.android.files.util.withChooser
 import me.zhanghai.android.files.viewer.image.ImageViewerActivity
 
 class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.Listener,
+    ConfirmPickerDirectoryDialogFragment.Listener,
     ConfirmReplaceFileDialogFragment.Listener, OpenApkDialogFragment.Listener,
     ConfirmDeleteFilesDialogFragment.Listener, CreateArchiveDialogFragment.Listener,
     RenameFileDialogFragment.Listener, CreateFileDialogFragment.Listener,
@@ -166,6 +164,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     private val argsPath by lazy { args.intent.extraPath }
 
     private val viewModel by viewModels { { FileListViewModel() } }
+    private val pickerViewModel by viewModels { { PickerViewModel() } }
 
     private lateinit var binding: Binding
 
@@ -264,7 +263,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         addOnBackPressedCallback(
             object : OnBackPressedCallback(false) {
                 override fun handleOnBackPressed() {
-                    viewModel.navigateUp()
+                    navigateUp()
                 }
             }
                 .also { callback ->
@@ -280,8 +279,13 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         }
 
         if (!viewModel.hasTrail) {
-            var path = argsPath
             val intent = args.intent
+            val isInternal = (requireActivity() as FileListActivity).isInternalPicker
+            val isPicker = intent.action in listOf(
+                Intent.ACTION_GET_CONTENT, Intent.ACTION_OPEN_DOCUMENT,
+                Intent.ACTION_CREATE_DOCUMENT, Intent.ACTION_OPEN_DOCUMENT_TREE
+            )
+            var path = if (isPicker && !isInternal) null else argsPath
             var pickOptions: PickOptions? = null
             when (val action = intent.action) {
                 Intent.ACTION_GET_CONTENT, Intent.ACTION_OPEN_DOCUMENT,
@@ -293,32 +297,45 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     }
                     val mimeType = intent.type?.asMimeTypeOrNull() ?: MimeType.ANY
                     val fileName = if (mode == PickOptions.Mode.CREATE_FILE) {
-                        intent.getStringExtra(Intent.EXTRA_TITLE)?.asFileNameOrNull()?.value
+                        savedInstanceState?.getString(STATE_PICKER_FILE_NAME)
+                            ?: runCatching { intent.getStringExtra(Intent.EXTRA_TITLE) }.getOrNull()
+                                ?.asFileNameOrNull()?.value
                             ?: mimeType.extension?.let { "file.$it" } ?: "file"
                     } else {
                         null
                     }
                     val readOnly = action == Intent.ACTION_GET_CONTENT
                     val extraMimeTypes = if (mode == PickOptions.Mode.OPEN_FILE) {
-                        intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES)
+                        runCatching { intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES) }.getOrNull()
                             ?.mapNotNull { it.asMimeTypeOrNull() }?.takeIfNotEmpty()
                     } else {
                         null
                     }
                     val mimeTypes = extraMimeTypes ?: listOf(mimeType)
-                    val localOnly = intent.getBooleanExtra(Intent.EXTRA_LOCAL_ONLY, false)
+                    val localOnly = runCatching {
+                        intent.getBooleanExtra(Intent.EXTRA_LOCAL_ONLY, false)
+                    }.getOrDefault(false)
                     val allowMultiple = mode != PickOptions.Mode.CREATE_FILE &&
-                        intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false)
+                        runCatching {
+                            intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false)
+                        }.getOrDefault(false)
                     pickOptions =
-                        PickOptions(mode, fileName, readOnly, mimeTypes, localOnly, allowMultiple)
+                        PickOptions(
+                            mode, fileName, readOnly, mimeTypes, localOnly, allowMultiple, isInternal,
+                            openableOnly = intent.hasCategory(Intent.CATEGORY_OPENABLE)
+                        )
                 }
                 Intent.ACTION_OPEN_DOCUMENT_TREE -> {
-                    val localOnly = intent.getBooleanExtra(Intent.EXTRA_LOCAL_ONLY, false)
+                    val localOnly = runCatching {
+                        intent.getBooleanExtra(Intent.EXTRA_LOCAL_ONLY, false)
+                    }.getOrDefault(false)
                     pickOptions = PickOptions(
-                        PickOptions.Mode.OPEN_DIRECTORY, null, false, emptyList(), localOnly, false
+                        PickOptions.Mode.OPEN_DIRECTORY, null, false, emptyList(), localOnly, false,
+                        isInternal,
+                        runCatching { intent.getCharSequenceExtra(Intent.EXTRA_TITLE) }.getOrNull()
                     )
                 }
-                ACTION_VIEW_DOWNLOADS ->
+                ACTION_VIEW_DOWNLOADS, "android.intent.action.VIEW_DOWNLOADS" ->
                     path = Paths.get(
                         Environment.getExternalStoragePublicDirectory(
                             Environment.DIRECTORY_DOWNLOADS
@@ -333,11 +350,61 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     }
             }
             if (path == null) {
-                path = Settings.FILE_LIST_DEFAULT_DIRECTORY.valueCompat
+                path = if (isPicker && !isInternal) {
+                    Paths.get(Environment.getExternalStorageDirectory().path)
+                } else {
+                    Settings.FILE_LIST_DEFAULT_DIRECTORY.valueCompat
+                }
             }
             viewModel.resetTo(path)
             if (pickOptions != null) {
                 viewModel.pickOptions = pickOptions
+                if (!pickOptions.isInternal) {
+                    pickerViewModel.resolveInitialPath(
+                        intent, pickOptions, path,
+                        savedInstanceState?.getString(STATE_PICKER_DIRECTORY_URI)
+                    )
+                }
+            }
+        }
+        pickerViewModel.initialPath.observe(viewLifecycleOwner) { path ->
+            if (path != null) {
+                pickerViewModel.initialPath.value = null
+                viewModel.resetTo(path)
+            }
+        }
+        pickerViewModel.navigation.observe(viewLifecycleOwner) { navigation ->
+            if (navigation != null) {
+                pickerViewModel.navigation.value = null
+                collapseSearchView()
+                if (navigation.second) {
+                    viewModel.resetTo(navigation.first)
+                } else {
+                    viewModel.navigateTo(layoutManager.onSaveInstanceState()!!, navigation.first)
+                }
+            }
+        }
+        pickerViewModel.capabilities.observe(viewLifecycleOwner) {
+            adapter.pickerCapabilities = it
+            updateBottomToolbar()
+            updateOverlayToolbar()
+        }
+        pickerViewModel.busy.observe(viewLifecycleOwner) {
+            updateBottomToolbar()
+            updateOverlayToolbar()
+        }
+        pickerViewModel.result.observe(viewLifecycleOwner) { result ->
+            if (result != null) {
+                requireActivity().run {
+                    setResult(Activity.RESULT_OK, result)
+                    finish()
+                }
+            }
+        }
+        pickerViewModel.error.observe(viewLifecycleOwner) { error ->
+            if (error != null) {
+                pickerViewModel.error.value = null
+                showToast(R.string.picker_selection_unavailable)
             }
         }
         viewModel.currentPathLiveData.observe(viewLifecycleOwner) { onCurrentPathChanged(it) }
@@ -378,6 +445,18 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         }
         if (!viewModel.isStorageAccessRequested) {
             ensureNotificationPermission()
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (viewModel.pickOptions != null && viewModel.hasTrail) {
+            outState.putString(STATE_PICKER_DIRECTORY_URI, currentPath.toUri().toString())
+            if (this::binding.isInitialized) {
+                outState.putString(
+                    STATE_PICKER_FILE_NAME, binding.bottomCreateFileNameEdit.text.toString()
+                )
+            }
         }
     }
 
@@ -578,6 +657,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun onCurrentPathChanged(path: Path) {
+        updatePickerCapabilities()
         updateOverlayToolbar()
         updateBottomToolbar()
     }
@@ -706,6 +786,13 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun navigateUp() {
+        if (viewModel.pickOptions?.isInternal == false) {
+            val breadcrumb = viewModel.breadcrumbLiveData.valueCompat
+            if (breadcrumb.selectedIndex > 0) {
+                navigateTo(breadcrumb.paths[breadcrumb.selectedIndex - 1])
+            }
+            return
+        }
         collapseSearchView()
         viewModel.navigateUp()
     }
@@ -737,6 +824,18 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             files = files.filterNot { it.isHidden }
         }
         adapter.replaceListAndIsSearching(files, viewModel.searchState.isSearching)
+        updatePickerCapabilities()
+    }
+
+    private fun updatePickerCapabilities() {
+        val options = viewModel.pickOptions ?: return
+        if (options.isInternal) return
+        pickerViewModel.updateCapabilities(
+            currentPath,
+            (viewModel.fileListLiveData.value?.value.orEmpty() + viewModel.selectedFiles)
+                .distinctBy { it.path },
+            options
+        )
     }
 
     private fun updateShowHiddenFilesMenuItem() {
@@ -765,6 +864,12 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     override fun navigateTo(path: Path) {
+        val options = viewModel.pickOptions
+        if (options != null && !options.isInternal) {
+            pickerViewModel.navigateTo(path, false, options)
+            return
+        }
+        pickerViewModel.cancelInitialPath()
         collapseSearchView()
         val state = layoutManager.onSaveInstanceState()
         viewModel.navigateTo(state!!, path)
@@ -790,7 +895,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     getQuantityString(R.plurals.file_list_title_open_file, count)
                 PickOptions.Mode.CREATE_FILE -> getString(R.string.file_list_title_create_file)
                 PickOptions.Mode.OPEN_DIRECTORY ->
-                    getQuantityString(R.plurals.file_list_title_open_directory, count)
+                    pickOptions.title?.toString()
+                        ?: getQuantityString(R.plurals.file_list_title_open_directory, count)
             }
         }
         requireActivity().title = title
@@ -813,33 +919,22 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun pickPaths(paths: LinkedHashSet<Path>) {
-        val intent = Intent().apply {
-            val pickOptions = viewModel.pickOptions!!
-            if (paths.size == 1) {
-                val path = paths.single()
-                data = path.fileProviderUri
-                extraPath = path
-            } else {
-                val mimeTypes = pickOptions.mimeTypes.map { it.value }
-                val items = paths.map { ClipData.Item(it.fileProviderUri) }
-                clipData = ClipData::class.create(null, mimeTypes, items)
-                extraPathList = paths.toList()
-            }
-            var flags =
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-            if (!pickOptions.readOnly) {
-                flags = flags or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            }
-            if (pickOptions.mode == PickOptions.Mode.OPEN_DIRECTORY) {
-                flags = flags or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
-            }
-            addFlags(flags)
+        val options = viewModel.pickOptions!!
+        if (!options.isInternal && options.mode == PickOptions.Mode.OPEN_DIRECTORY) {
+            val path = paths.singleOrNull() ?: return
+            val capabilities = pickerViewModel.capabilities.value
+            ConfirmPickerDirectoryDialogFragment.show(
+                path,
+                capabilities?.takeIf { it.directory == path }?.directoryName ?: path.name,
+                path in (capabilities?.writableDirectories ?: emptySet()), this
+            )
+            return
         }
-        requireActivity().run {
-            setResult(Activity.RESULT_OK, intent)
-            finish()
-        }
+        pickerViewModel.pick(paths.toList(), options)
+    }
+
+    override fun confirmPickerDirectory(path: Path, writable: Boolean) {
+        pickerViewModel.pick(listOf(path), viewModel.pickOptions!!, writable)
     }
 
     private fun onSelectedFilesChanged(files: FileItemSet) {
@@ -867,6 +962,12 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             menu.findItem(R.id.action_open).isVisible = isOpen
             menu.findItem(R.id.action_create).isVisible = !isOpen
             menu.findItem(R.id.action_select_all).isVisible = pickOptions.allowMultiple
+            val canConfirm = pickerViewModel.busy.value != true &&
+                (pickOptions.isInternal || files.all {
+                    it.path in (pickerViewModel.capabilities.value?.selectable ?: emptySet())
+                })
+            menu.findItem(R.id.action_open).isEnabled = canConfirm
+            menu.findItem(R.id.action_create).isEnabled = canConfirm
         } else {
             overlayActionMode.title = getString(R.string.file_list_select_title_format, files.size)
             overlayActionMode.setMenuResource(R.menu.file_list_select)
@@ -966,6 +1067,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 0, fileName.asFileName().baseName.length
             )
         }
+        if (viewModel.pickOptions?.isInternal == false) return
         ConfirmReplaceFileDialogFragment.show(file, this)
     }
 
@@ -1045,22 +1147,34 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                         val fileName = pickOptions.fileName!!
                         binding.bottomCreateFileNameEdit.setText(fileName)
                         binding.bottomCreateFileNameEdit.setSelection(
-                            0, fileName.asFileName().baseName.length
+                            0, fileName.asFileNameOrNull()?.baseName?.length ?: fileName.length
                         )
                         binding.bottomCreateFileNameEdit.requestFocus()
                         viewModel.isCreateFileNameEditInitialized = true
                     }
                     menu.findItem(R.id.action_open).isVisible = false
                     createMenuItem.isVisible = true
+                    val capabilities = pickerViewModel.capabilities.value
+                    createMenuItem.isEnabled = pickerViewModel.busy.value != true &&
+                        (pickOptions.isInternal ||
+                            (capabilities?.directory == currentPath && capabilities.canCreate))
                 }
                 PickOptions.Mode.OPEN_DIRECTORY -> {
                     val path = viewModel.currentPath
                     val navigationRoot = NavigationRootMapLiveData.valueCompat[path]
-                    val name = navigationRoot?.getName(requireContext()) ?: path.name
+                    val capabilities = pickerViewModel.capabilities.value
+                    val name = navigationRoot?.getName(requireContext())
+                        ?: capabilities?.takeIf { it.directory == path }?.directoryName ?: path.name
                     bottomActionMode.title =
                         getString(R.string.file_list_open_current_directory_format, name)
                     binding.bottomCreateFileNameEdit.isVisible = false
                     menu.findItem(R.id.action_open).isVisible = true
+                    if (!pickOptions.isInternal) {
+                        menu.findItem(R.id.action_open).setTitle(R.string.picker_use_folder)
+                    }
+                    menu.findItem(R.id.action_open).isEnabled = pickerViewModel.busy.value != true &&
+                        (pickOptions.isInternal || (capabilities?.directory == currentPath &&
+                            capabilities.canSelectDirectory))
                     menu.findItem(R.id.action_create).isVisible = false
                 }
                 else -> {
@@ -1137,8 +1251,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 val fileName = binding.bottomCreateFileNameEdit.text.toString()
                 if (fileName.isEmpty()) {
                     showToast(R.string.file_list_create_file_name_error_empty)
-                } else if (fileName.asFileNameOrNull() == null) {
+                } else if (fileName.asFileNameOrNull() == null || fileName == "." || fileName == ".." ||
+                    (viewModel.pickOptions?.isInternal == false && !isValidPickerFileName(fileName))) {
                     showToast(R.string.file_list_create_file_name_error_invalid)
+                } else if (viewModel.pickOptions?.isInternal == false) {
+                    pickerViewModel.createDocument(currentPath, fileName, viewModel.pickOptions!!)
                 } else {
                     val file = getFileWithName(fileName)
                     if (file != null) {
@@ -1446,6 +1563,12 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         get() = viewModel.currentPath
 
     override fun navigateToRoot(path: Path) {
+        val options = viewModel.pickOptions
+        if (options != null && !options.isInternal) {
+            pickerViewModel.navigateTo(path, true, options)
+            return
+        }
+        pickerViewModel.cancelInitialPath()
         collapseSearchView()
         viewModel.resetTo(path)
     }
@@ -1621,6 +1744,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     companion object {
+        private const val STATE_PICKER_DIRECTORY_URI = "pickerDirectoryUri"
+        private const val STATE_PICKER_FILE_NAME = "pickerFileName"
         private const val ACTION_VIEW_DOWNLOADS =
             "me.zhanghai.android.files.intent.action.VIEW_DOWNLOADS"
 

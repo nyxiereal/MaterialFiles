@@ -20,14 +20,19 @@ private const val EXTRA_PATH_URI = "${BuildConfig.APPLICATION_ID}.extra.PATH_URI
 
 var Intent.extraPath: Path?
     get() {
-        val extraPathUri = getStringExtra(EXTRA_PATH_URI)
-        extraPathUri?.let { URI::class.createOrLog(it) }?.let { return Paths.get(it) }
+        val extraPathUri = runCatching { getStringExtra(EXTRA_PATH_URI) }.getOrNull()
+        extraPathUri?.let { URI::class.createOrLog(it) }
+            ?.let { runCatching { Paths.get(it) }.getOrNull() }?.let { return it }
         data?.toPathOrNull()?.let { return it }
-        val extraInitialUri = getParcelableExtraSafe<Uri>(DocumentsContractCompat.EXTRA_INITIAL_URI)
+        val extraInitialUri = runCatching {
+            getParcelableExtraSafe<Uri>(DocumentsContractCompat.EXTRA_INITIAL_URI)
+        }.getOrNull()
         extraInitialUri?.toPathOrNull()?.let { return it }
-        val extraAbsolutePath = getStringExtra("org.openintents.extra.ABSOLUTE_PATH")
+        val extraAbsolutePath = runCatching {
+            getStringExtra("org.openintents.extra.ABSOLUTE_PATH")
+        }.getOrNull()
             ?.takeIfNotEmpty()
-        extraAbsolutePath?.let { return Paths.get(it) }
+        extraAbsolutePath?.let { runCatching { Paths.get(it) }.getOrNull() }?.let { return it }
         return null
     }
     set(value) {
@@ -48,7 +53,7 @@ val Intent.saveAsPath: Path?
         return uri?.toPathOrNull()
     }
 
-private fun Uri.toPathOrNull(): Path? =
+private fun Uri.toPathOrNull(): Path? = runCatching {
     when (scheme) {
         ContentResolver.SCHEME_FILE, null -> path?.takeIfNotEmpty()?.let { Paths.get(it) }
         ContentResolver.SCHEME_CONTENT -> {
@@ -60,15 +65,22 @@ private fun Uri.toPathOrNull(): Path? =
         }
         else -> null
     }
+}.getOrNull()
 
 private const val EXTRA_PATH_URI_LIST = "${BuildConfig.APPLICATION_ID}.extra.PATH_URI_LIST"
 
 var Intent.extraPathList: List<Path>
     get() {
         @Suppress("UNCHECKED_CAST")
-        val extraPathUris = (getSerializableExtra(EXTRA_PATH_URI_LIST) as List<URI>?)
+        val extraPathUris = runCatching {
+            getSerializableExtra(EXTRA_PATH_URI_LIST) as? List<*>
+        }.getOrNull()
             ?.takeIfNotEmpty()
-        extraPathUris?.let { return it.map { uri -> Paths.get(uri) } }
+        extraPathUris?.let {
+            return it.mapNotNull { uri ->
+                (uri as? URI)?.let { runCatching { Paths.get(it) }.getOrNull() }
+            }
+        }
         return listOfNotNull(extraPath)
     }
     set(value) {

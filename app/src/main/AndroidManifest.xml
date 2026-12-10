@@ -20,6 +20,10 @@
         tools:ignore="ForegroundServicesPolicy" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- The ROM installs and signs this APK as its system document manager. -->
+    <uses-permission
+        android:name="android.permission.MANAGE_DOCUMENTS"
+        tools:ignore="ProtectedPermissions" />
     <uses-permission
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="AllFilesAccessPolicy,ScopedStorage" />
@@ -35,6 +39,9 @@
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
     <uses-permission android:name="com.android.launcher.permission.INSTALL_SHORTCUT" />
+    <permission
+        android:name="com.android.documentsui.LAUNCH_FILE_MANAGER"
+        android:protectionLevel="signature|recents" />
 
     <!-- Shizuku requires API 24. -->
     <uses-sdk tools:overrideLibrary="rikka.shizuku.aidl,rikka.shizuku.api,rikka.shizuku.shared" />
@@ -69,6 +76,7 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.APP_FILES" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
             <intent-filter tools:ignore="AppLinkUrlError">
@@ -77,6 +85,7 @@
                 <data android:mimeType="inode/directory" />
                 <data android:mimeType="resource/folder" />
                 <data android:mimeType="vnd.android.document/directory" />
+                <data android:mimeType="vnd.android.document/root" />
             </intent-filter>
             <!-- @see me.zhanghai.android.files.file.isSupportedArchive -->
             <intent-filter
@@ -125,20 +134,56 @@
                 <category android:name="android.intent.category.OPENABLE" />
                 <data android:mimeType="*/*" />
             </intent-filter>
-            <!--
-              ~ Unusable until we implement DocumentsProvider.
             <intent-filter>
                 <action android:name="android.intent.action.OPEN_DOCUMENT_TREE" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
-            -->
             <intent-filter>
                 <action android:name="me.zhanghai.android.files.intent.action.VIEW_DOWNLOADS" />
+                <action android:name="android.intent.action.VIEW_DOWNLOADS" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
             <meta-data
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
+        </activity>
+        <activity-alias
+            android:name="com.android.documentsui.LauncherActivity"
+            android:exported="true"
+            android:targetActivity="me.zhanghai.android.files.filelist.FileListActivity" />
+        <activity-alias
+            android:name="com.android.documentsui.files.LauncherActivity"
+            android:exported="true"
+            android:targetActivity="me.zhanghai.android.files.filelist.FileListActivity" />
+        <activity-alias
+            android:name="com.android.documentsui.files.FilesActivity"
+            android:exported="true"
+            android:targetActivity="me.zhanghai.android.files.filelist.FileListActivity" />
+        <activity-alias
+            android:name="com.android.documentsui.ViewDownloadsActivity"
+            android:exported="true"
+            android:targetActivity="me.zhanghai.android.files.filelist.FileListActivity" />
+        <activity-alias
+            android:name="com.android.documentsui.picker.PickActivity"
+            android:exported="true"
+            android:targetActivity="me.zhanghai.android.files.filelist.FileListActivity" />
+        <activity-alias
+            android:name="com.android.documentsui.picker.TrampolineActivity"
+            android:exported="true"
+            android:targetActivity="me.zhanghai.android.files.filelist.FileListActivity" />
+        <activity-alias
+            android:name="com.android.documentsui.LaunchFilesActivity"
+            android:exported="true"
+            android:permission="com.android.documentsui.LAUNCH_FILE_MANAGER"
+            android:targetActivity="me.zhanghai.android.files.filelist.FileListActivity" />
+        <activity
+            android:name="me.zhanghai.android.files.filelist.ScopedAccessActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.os.storage.action.OPEN_EXTERNAL_DIRECTORY" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
 
         <!--
@@ -403,9 +448,15 @@
             android:grantUriPermissions="true" />
 
         <provider
-            android:name="com.google.firebase.provider.FirebaseInitProvider"
-            android:authorities="${applicationId}.firebaseinitprovider"
-            tools:node="remove" />
+            android:name="me.zhanghai.android.files.file.FileDocumentsProvider"
+            android:authorities="${applicationId}.documents"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
 
         <provider
             android:name="rikka.shizuku.ShizukuProvider"

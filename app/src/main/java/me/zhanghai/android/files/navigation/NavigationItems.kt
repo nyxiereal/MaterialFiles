@@ -30,6 +30,9 @@ import me.zhanghai.android.files.storage.AddStorageDialogActivity
 import me.zhanghai.android.files.storage.FileSystemRoot
 import me.zhanghai.android.files.storage.Storage
 import me.zhanghai.android.files.storage.StorageVolumeListLiveData
+import me.zhanghai.android.files.storage.SystemDocumentRoot
+import me.zhanghai.android.files.storage.SystemDocumentRootsLiveData
+import me.zhanghai.android.files.provider.linux.isLinuxPath
 import me.zhanghai.android.files.util.createIntent
 import me.zhanghai.android.files.util.isMounted
 import me.zhanghai.android.files.util.putArgs
@@ -40,6 +43,7 @@ val navigationItems: List<NavigationItem?>
     get() =
         mutableListOf<NavigationItem?>().apply {
             addAll(storageItems)
+            addAll(SystemDocumentRootsLiveData.value.orEmpty().map { SystemDocumentRootItem(it) })
             if (Environment::class.supportsExternalStorageManager()) {
                 // Starting with R, we can get read/write access to non-primary storage volumes with
                 // MANAGE_EXTERNAL_STORAGE. However before R, we only have read-only access to them
@@ -70,6 +74,12 @@ private val storageItems: List<NavigationItem>
         }
 
 private abstract class PathItem(val path: Path) : NavigationItem() {
+    override val navigationPath: Path
+        get() = path
+
+    override val isLocal: Boolean
+        get() = path.isLinuxPath
+
     override fun isChecked(listener: Listener): Boolean = listener.currentPath == path
 
     override fun onClick(listener: Listener) {
@@ -80,6 +90,22 @@ private abstract class PathItem(val path: Path) : NavigationItem() {
         }
         listener.closeNavigationDrawer()
     }
+}
+
+private class SystemDocumentRootItem(
+    private val root: SystemDocumentRoot
+) : PathItem(root.path), NavigationRoot {
+    override val id: Long
+        get() = (root.authority + ":" + root.rootId).hashCode().toLong()
+
+    override val iconRes: Int = R.drawable.directory_icon_white_24dp
+
+    override val isLocal: Boolean
+        get() = root.localOnly
+
+    override fun getTitle(context: Context): String = root.title
+
+    override fun getName(context: Context): String = root.title
 }
 
 private class PathStorageItem(

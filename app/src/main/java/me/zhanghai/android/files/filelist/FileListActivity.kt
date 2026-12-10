@@ -22,6 +22,10 @@ import me.zhanghai.android.files.util.putArgs
 class FileListActivity : AppActivity() {
     private lateinit var fragment: FileListFragment
 
+    // The calling package comes from ActivityManager, so an external intent cannot opt in.
+    internal val isInternalPicker: Boolean
+        get() = callingPackage == packageName
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 

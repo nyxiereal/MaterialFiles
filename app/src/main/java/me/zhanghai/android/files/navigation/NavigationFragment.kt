@@ -12,15 +12,22 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import java8.nio.file.Path
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.zhanghai.android.files.databinding.NavigationFragmentBinding
+import me.zhanghai.android.files.file.FileDocumentsProvider
 import me.zhanghai.android.files.util.startActivitySafe
 
 class NavigationFragment : Fragment(), NavigationItem.Listener {
     private lateinit var binding: NavigationFragmentBinding
 
     private lateinit var adapter: NavigationListAdapter
+    private var filterJob: Job? = null
 
     lateinit var listener: Listener
 
@@ -50,7 +57,26 @@ class NavigationFragment : Fragment(), NavigationItem.Listener {
     }
 
     private fun onNavigationItemsChanged(navigationItems: List<NavigationItem?>) {
-        adapter.replace(navigationItems)
+        val activity = requireActivity()
+        val intent = activity.intent
+        val externalPicker = activity.callingPackage != activity.packageName &&
+            intent.action in setOf(Intent.ACTION_GET_CONTENT, Intent.ACTION_OPEN_DOCUMENT,
+                Intent.ACTION_CREATE_DOCUMENT, Intent.ACTION_OPEN_DOCUMENT_TREE)
+        filterJob?.cancel()
+        if (!externalPicker) {
+            adapter.replace(navigationItems)
+            return
+        }
+        val localOnly = intent.getBooleanExtra(Intent.EXTRA_LOCAL_ONLY, false)
+        filterJob = viewLifecycleOwner.lifecycleScope.launch {
+            val filtered = withContext(Dispatchers.IO) {
+                navigationItems.filter { item ->
+                    item != null && (!localOnly || item.isLocal) &&
+                        (item.navigationPath?.let { FileDocumentsProvider.canBrowse(it) } == true)
+                } + profileNavigationItems(activity)
+            }
+            adapter.replace(filtered)
+        }
     }
 
     private fun onCurrentPathChanged(path: Path) {
@@ -70,6 +96,9 @@ class NavigationFragment : Fragment(), NavigationItem.Listener {
 
     override fun launchIntent(intent: Intent) {
         startActivitySafe(intent)
+        if (intent.flags and Intent.FLAG_ACTIVITY_FORWARD_RESULT != 0) {
+            requireActivity().finish()
+        }
     }
 
     override fun closeNavigationDrawer() {

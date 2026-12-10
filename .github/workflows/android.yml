@@ -1,6 +1,9 @@
 name: Android CI
 
-on: [push]
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -12,16 +15,21 @@ jobs:
       uses: actions/checkout@v4
       with:
         submodules: true
-    - name: Set up JDK 17
+    - name: Set up JDK 21
       uses: actions/setup-java@v4
       with:
         distribution: 'temurin'
         java-version: '21'
-    - name: Build with Gradle
-      run: ./gradlew assembleDebug lintVitalRelease
+    - name: Install Android SDK
+      run: sdkmanager 'platforms;android-37.2' 'build-tools;37.0.0' 'ndk;30.0.16248370'
+    - name: Build and verify ROM APK
+      run: ./rom/build-prebuilt.sh --max-workers=2
     - name: Upload artifact
       uses: actions/upload-artifact@v4
       with:
-        name: app-debug.apk
-        path: app/build/outputs/apk/debug/app-debug.apk
+        name: MaterialFiles
+        path: |
+          prebuilt/MaterialFiles.apk
+          app/build/reports/tests/testDebugUnitTest/
+          app/build/reports/lint-results-release.html
         retention-days: 10

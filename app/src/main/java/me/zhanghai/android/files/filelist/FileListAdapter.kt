@@ -75,6 +75,12 @@ class FileListAdapter(
             notifyItemRangeChanged(0, itemCount, PAYLOAD_STATE_CHANGED)
         }
 
+    internal var pickerCapabilities: PickerViewModel.Capabilities? = null
+        set(value) {
+            field = value
+            notifyItemRangeChanged(0, itemCount, PAYLOAD_STATE_CHANGED)
+        }
+
     private val selectedFiles = fileItemSetOf()
 
     private val filePositionMap = mutableMapOf<Path, Int>()
@@ -134,12 +140,8 @@ class FileListAdapter(
 
     private fun isFileSelectable(file: FileItem): Boolean {
         val pickOptions = pickOptions ?: return true
-        return when (pickOptions.mode) {
-            PickOptions.Mode.OPEN_FILE, PickOptions.Mode.CREATE_FILE ->
-                !file.attributes.isDirectory &&
-                    pickOptions.mimeTypes.any { it.match(file.mimeType) }
-            PickOptions.Mode.OPEN_DIRECTORY -> file.attributes.isDirectory
-        }
+        return PickerViewModel.matches(file, pickOptions) &&
+            (pickOptions.isInternal || file.path in (pickerCapabilities?.selectable ?: emptySet()))
     }
 
     override fun clear() {
@@ -213,7 +215,10 @@ class FileListAdapter(
     override fun onBindViewHolder(holder: ViewHolder, position: Int, payloads: List<Any>) {
         val file = getItem(position)
         val isDirectory = file.attributes.isDirectory
-        val isEnabled = isFileSelectable(file) || isDirectory
+        val options = pickOptions
+        val canBrowse = isDirectory && (options == null || options.isInternal ||
+            file.path in (pickerCapabilities?.browsable ?: emptySet()))
+        val isEnabled = isFileSelectable(file) || canBrowse
         holder.itemLayout.isEnabled = isEnabled
         holder.menuButton.isEnabled = isEnabled
         val menu = holder.popupMenu.menu

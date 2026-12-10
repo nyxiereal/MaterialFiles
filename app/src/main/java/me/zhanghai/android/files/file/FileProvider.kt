@@ -228,7 +228,9 @@ class FileProvider : ContentProvider() {
         mutableSetOf<OpenOption>().apply {
             // May be "r" for read-only access, "rw" for read and write access, or "rwt" for
             // read and write access that truncates any existing file.
-            require(!hasBits(ParcelFileDescriptor.MODE_APPEND)) { "mode ${this@toOpenOptions}" }
+            if (hasBits(ParcelFileDescriptor.MODE_APPEND)) {
+                this += StandardOpenOption.APPEND
+            }
             if (hasBits(ParcelFileDescriptor.MODE_READ_ONLY)
                 || hasBits(ParcelFileDescriptor.MODE_READ_WRITE)) {
                 this += StandardOpenOption.READ

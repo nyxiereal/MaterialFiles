@@ -1,0 +1,22 @@
+package {
+    default_applicable_licenses: ["material_files_license"],
+}
+
+license {
+    name: "material_files_license",
+    visibility: [":__subpackages__"],
+    license_kinds: ["SPDX-license-identifier-GPL-3.0"],
+    license_text: ["LICENSE"],
+}
+
+android_app_import {
+    name: "MaterialFiles",
+    apk: "prebuilt/MaterialFiles.apk",
+    certificate: "platform",
+    privileged: true,
+    overrides: [
+        "DocumentsUI",
+        "DocumentsUIOverlay",
+    ],
+    required: ["privapp_whitelist_com.android.documentsui"],
+}
