@@ -5,6 +5,8 @@
 
 package me.zhanghai.android.files.provider.document.resolver
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.database.Cursor
 import android.graphics.Bitmap
@@ -19,6 +21,7 @@ import java8.nio.file.NoSuchFileException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import me.zhanghai.android.files.app.contentResolver
+import me.zhanghai.android.files.app.application
 import me.zhanghai.android.files.compat.DocumentsContractCompat
 import me.zhanghai.android.files.file.MimeType
 import me.zhanghai.android.files.provider.common.copyTo
@@ -392,7 +395,7 @@ object DocumentResolver {
     @Throws(ResolverException::class)
     fun queryChildren(parentPath: Path): List<Path> {
         val parentDocumentId = queryDocumentId(parentPath)
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
+        val childrenUri = buildChildDocumentsUri(
             parentPath.treeUri, parentDocumentId
         )
         while (true) {
@@ -508,14 +511,30 @@ object DocumentResolver {
     @Throws(ResolverException::class)
     fun getDocumentUri(path: Path): Uri {
         val documentId = queryDocumentId(path)
-        return DocumentsContract.buildDocumentUriUsingTree(path.treeUri, documentId)
+        // System pickers can also browse providers that do not support document trees.
+        return if (isDocumentManager) {
+            DocumentsContract.buildDocumentUri(path.treeUri.authority, documentId)
+        } else {
+            DocumentsContract.buildDocumentUriUsingTree(path.treeUri, documentId)
+        }
     }
 
     @Throws(ResolverException::class)
     fun getDocumentChildrenUri(path: Path): Uri {
         val documentId = queryDocumentId(path)
-        return DocumentsContract.buildChildDocumentsUriUsingTree(path.treeUri, documentId)
+        return buildChildDocumentsUri(path.treeUri, documentId)
     }
+
+    private val isDocumentManager: Boolean
+        get() = application.checkSelfPermission(Manifest.permission.MANAGE_DOCUMENTS) ==
+            PackageManager.PERMISSION_GRANTED
+
+    private fun buildChildDocumentsUri(treeUri: Uri, documentId: String): Uri =
+        if (isDocumentManager) {
+            DocumentsContract.buildChildDocumentsUri(treeUri.authority, documentId)
+        } else {
+            DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, documentId)
+        }
 
     @Throws(ResolverException::class)
     private fun queryDocumentId(path: Path): String {
@@ -536,7 +555,7 @@ object DocumentResolver {
     @Throws(ResolverException::class)
     private fun queryChildDocumentId(parentPath: Path, displayName: String, treeUri: Uri): String {
         val parentDocumentId = queryDocumentId(parentPath)
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
+        val childrenUri = buildChildDocumentsUri(
             treeUri, parentDocumentId
         )
         query(

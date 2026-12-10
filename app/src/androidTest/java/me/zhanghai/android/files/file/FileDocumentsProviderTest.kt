@@ -154,6 +154,29 @@ class FileDocumentsProviderTest {
     }
 
     @Test
+    fun fileOnlyProvidersAllowFilesWithoutAdvertisingFolderGrants() {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        automation.adoptShellPermissionIdentity(Manifest.permission.MANAGE_DOCUMENTS)
+        try {
+            val root = DocumentsContract.buildTreeDocumentUri(
+                "me.zhanghai.android.files.tests.file_only", "root"
+            ).createDocumentTreeRootPath()
+            assertTrue(FileDocumentsProvider.canBrowse(root))
+            assertFalse(FileDocumentsProvider.canSelect(root, true))
+            val file = root.resolve("legacy.txt")
+            assertTrue(FileDocumentsProvider.canSelect(file, false))
+            val uri = FileDocumentsProvider.documentUri(file)
+            assertEquals("file", DocumentsContract.getDocumentId(uri))
+            assertFalse(DocumentsContract.isTreeUri(uri))
+            context.contentResolver.openInputStream(uri)!!.bufferedReader().use {
+                assertEquals("legacy", it.readText())
+            }
+        } finally {
+            automation.dropShellPermissionIdentity()
+        }
+    }
+
+    @Test
     fun idsFilenamesAndPrivatePathsAreValidated() {
         for (name in listOf("../escape", "/data", "a/b", "a\\b", ".", "..", "a\u0000b")) {
             expectNotFound { provider.createDocument(directoryId, "text/plain", name) }

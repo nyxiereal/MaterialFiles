@@ -8,6 +8,8 @@ access. It supports installed document providers, MIME filters, multiple files,
 local-only requests, virtual documents, initial locations and read-only storage.
 Folder access requires confirmation. Work-profile switches use Android's policy
 checked intent forwarder rather than granting another profile's files directly.
+Providers without tree support remain available for individual files and cannot
+grant access to folders.
 
 The included provider exposes shared storage and configured network storage.
 Document IDs are opaque and persist across provider restarts and renames. It

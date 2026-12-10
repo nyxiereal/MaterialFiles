@@ -356,7 +356,7 @@ class FileDocumentsProvider : DocumentsProvider() {
         fun canSelect(path: Path, tree: Boolean): Boolean = try {
             providerCall {
                 if (path is DocumentPath) {
-                    val (mimeType, flags) = validateUpstream(path)
+                    val (mimeType, flags) = validateUpstream(path, tree)
                     if (tree) {
                         mimeType == Document.MIME_TYPE_DIR
                             && flags and Document.FLAG_DIR_BLOCKS_OPEN_DOCUMENT_TREE == 0
@@ -515,7 +515,7 @@ class FileDocumentsProvider : DocumentsProvider() {
             return DocumentsProviderChecks.blocksLocalTree(relative)
         }
 
-        private fun validateUpstream(path: DocumentPath): Pair<String, Int> {
+        private fun validateUpstream(path: DocumentPath, tree: Boolean = false): Pair<String, Int> {
             require(path.isAbsolute && path == path.normalize()
                 && (0 until path.nameCount).all {
                     DocumentsProviderChecks.isValidName(path.getName(it).toString())
@@ -525,8 +525,9 @@ class FileDocumentsProvider : DocumentsProvider() {
             val authority = path.treeUri.authority
                 ?: throw FileNotFoundException("Document provider has no authority")
             require('@' !in authority && authority != AUTHORITY) { "Invalid document provider" }
-            if (application.checkSelfPermission(Manifest.permission.MANAGE_DOCUMENTS)
-                == PackageManager.PERMISSION_GRANTED) {
+            val systemManager = application.checkSelfPermission(Manifest.permission.MANAGE_DOCUMENTS) ==
+                PackageManager.PERMISSION_GRANTED
+            if (systemManager) {
                 roots += SystemDocumentRootsLiveData.value.orEmpty().filter { root ->
                     val provider = application.packageManager.resolveContentProvider(root.authority, 0)
                     provider?.exported == true
@@ -566,11 +567,32 @@ class FileDocumentsProvider : DocumentsProvider() {
                     .split('/').filter { it.isNotEmpty() }
                 require(!DocumentsProviderChecks.isRestricted(relative)) { "Restricted storage path" }
             }
-            require(allowedRoots.any { root ->
+            val containingRoots = allowedRoots.filter { root ->
                 val rootUri = root.documentUri
-                DocumentsContract.getDocumentId(uri) == DocumentsContract.getDocumentId(rootUri)
-                    || DocumentsContract.isChildDocument(contentResolver, rootUri, uri)
-            }) { "Document is outside upstream tree" }
+                // Path resolution enumerates each child under this declared root.
+                isWithin(path, root)
+                    || DocumentsContract.getDocumentId(uri) == DocumentsContract.getDocumentId(rootUri)
+                    || runCatching {
+                        DocumentsContract.isChildDocument(contentResolver, rootUri, uri)
+                    }.getOrDefault(false)
+            }
+            require(containingRoots.isNotEmpty()) { "Document is outside upstream tree" }
+            if (tree && systemManager) {
+                val rootIds = containingRoots.map { DocumentsContract.getDocumentId(it.documentUri) }.toSet()
+                val supportsTree = contentResolver.query(DocumentsContract.buildRootsUri(authority),
+                    arrayOf(Root.COLUMN_DOCUMENT_ID, Root.COLUMN_FLAGS), null, null, null)?.use { cursor ->
+                    var supported = false
+                    while (cursor.moveToNext()) {
+                        if (cursor.getString(0) in rootIds &&
+                            (cursor.getInt(1) and Root.FLAG_SUPPORTS_IS_CHILD) != 0) {
+                            supported = true
+                            break
+                        }
+                    }
+                    supported
+                } ?: false
+                require(supportsTree) { "Provider does not support directory grants" }
+            }
             return contentResolver.query(uri, arrayOf(Document.COLUMN_MIME_TYPE, Document.COLUMN_FLAGS),
                 null, null, null)?.use { cursor ->
                 if (!cursor.moveToFirst()) throw FileNotFoundException("Document is no longer available")
