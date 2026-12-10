@@ -14,6 +14,10 @@ android_app_import {
     apk: "prebuilt/MaterialFiles.apk",
     certificate: "platform",
     privileged: true,
+    optional_uses_libs: [
+        "androidx.window.extensions",
+        "androidx.window.sidecar",
+    ],
     overrides: [
         "DocumentsUI",
         "DocumentsUIOverlay",
