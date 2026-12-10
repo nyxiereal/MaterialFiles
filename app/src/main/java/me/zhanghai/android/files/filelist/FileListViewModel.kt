@@ -38,7 +38,7 @@ class FileListViewModel : ViewModel() {
 
     val currentPathLiveData = trailLiveData.map { it.currentPath }
     val currentPath: Path
-        get() = currentPathLiveData.valueCompat
+        get() = trailLiveData.valueCompat.currentPath
 
     private val _searchStateLiveData = MutableLiveData(SearchState(false, ""))
     val searchStateLiveData: LiveData<SearchState> = _searchStateLiveData

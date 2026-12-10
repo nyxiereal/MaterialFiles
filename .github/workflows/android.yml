@@ -20,7 +20,9 @@ jobs:
       with:
         distribution: 'temurin'
         java-version: '21'
-    - name: Install Android SDK
+    - name: Set up Android SDK
+      uses: android-actions/setup-android@v4
+    - name: Install Android SDK packages
       run: sdkmanager 'platforms;android-37.2' 'build-tools;37.0.0' 'ndk;30.0.16248370'
     - name: Build and verify ROM APK
       run: ./rom/build-prebuilt.sh --max-workers=2
